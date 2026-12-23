@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Le Petit Bac</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Petit Bac">
+<meta name="claude:search" content="Jeu du Baccalauréat (Petit Bac) pour enfants. On tire une lettre au hasard, on a un temps réglable (2 minutes au départ) pour trouver un mot dans 4 catégories modifiables, puis un buzzer sonne.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#2f6f5e;--paper:#fff;--ink:#1d2b3a;--line:#bcd3ea;--yellow:#ffd23f;--red:#e5484d;--onbg:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14332b;--paper:#1f2a36;--ink:#f2f6fa;--line:#3b5067}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14332b;--paper:#1f2a36;--ink:#f2f6fa;--line:#3b5067}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--onbg);font-family:Fredoka,"Arial Rounded MT Bold",system-ui,sans-serif;font-weight:500}
+main{max-width:440px;margin:auto;padding:16px;text-align:center}
+h1{margin:0 0 12px;font-size:1.7rem}
+#tile{width:170px;height:170px;margin:auto;display:grid;place-items:center;background:var(--yellow);color:#1d2b3a;border-radius:28px;font-size:7.5rem;font-weight:700;box-shadow:0 8px 0 #b98f0e;transform:rotate(-3deg)}
+#time{font-size:3.6rem;font-weight:700;font-variant-numeric:tabular-nums;margin:14px 0 4px}
+#time.low{color:var(--yellow)}
+.row{display:flex;justify-content:center;align-items:center;gap:16px}
+#time{min-width:150px}
+.adj{width:52px;height:52px;border-radius:50%;background:#fff;color:#1d2b3a;font-size:2rem;font-weight:700;margin-top:10px;touch-action:manipulation}
+.adj:disabled{visibility:hidden}
+button{font:inherit;border:0;cursor:pointer}
+#go{width:100%;font-size:1.6rem;font-weight:700;padding:16px;border-radius:18px;background:var(--red);color:#fff;box-shadow:0 6px 0 #9e2a2e}
+#go:active{transform:translateY(4px);box-shadow:0 2px 0 #9e2a2e}
+#go:disabled{opacity:.6}
+ul{list-style:none;margin:20px 0 10px;padding:4px 14px;background:var(--paper);color:var(--ink);border-radius:16px;text-align:left}
+li{padding:8px 0;border-bottom:2px solid var(--line)}
+li:last-child{border:0}
+li input{width:100%;font:inherit;border:0;background:transparent;color:inherit}
+label{font-size:1.2rem;display:block}
+.word{font-size:1.1rem;margin-top:4px;font-family:inherit}
+.word::placeholder{color:inherit;opacity:.35}
+.cat{font-weight:700;font-size:1.2rem}
+.cat:not([readonly]){background:rgba(255,210,63,.35);border-radius:8px;padding:2px 6px}
+.link{background:none;color:var(--onbg);text-decoration:underline;font-size:1rem;padding:10px}
+:focus-visible{outline:3px solid var(--yellow)}
+</style>
+</head>
+<body>
+<main>
+<h1>Le Petit Bac</h1>
+<div id="tile" aria-live="polite">?</div>
+<div class="row"><button class="adj" id="less" aria-label="Moins de temps">−</button><div id="time">2:00</div><button class="adj" id="more" aria-label="Plus de temps">+</button></div>
+<button id="go">Tirer une lettre</button>
+<ul id="list"></ul>
+<button class="link" id="edit">Changer les catégories</button>
+<button class="link" id="stop" hidden>Arrêter la partie</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const LETTERS="ABCDEFGHIJLMNOPRSTUV";
+let cats=["Prénom","Animal","Pays ou ville","Fruit ou légume"];
+try{const s=JSON.parse(localStorage.getItem("cats"));if(Array.isArray(s)&&s.length===4)cats=s}catch(e){}
+cats.forEach((c,i)=>{
+ const li=document.createElement("li");
+ li.innerHTML='<input class="cat" readonly aria-label="Catégorie '+(i+1)+'"><input class="word" placeholder="Écris ton mot" autocomplete="off">';
+ li.firstChild.value=c;$("list").appendChild(li);
+});
+const catEls=[...document.querySelectorAll(".cat")];
+let editing=false;
+$("edit").onclick=()=>{
+ editing=!editing;
+ catEls.forEach((e,i)=>{e.readOnly=!editing;if(!editing){e.value=e.value.trim()||cats[i];cats[i]=e.value}});
+ $("edit").textContent=editing?"Enregistrer les catégories":"Changer les catégories";
+ if(editing)catEls[0].focus();else try{localStorage.setItem("cats",JSON.stringify(cats))}catch(e){}
+};
+let audio,timer,spin,end,last="",lock,dur=120;
+try{const d=Number(localStorage.getItem("dur"));if(d>=30&&d<=600)dur=d}catch(e){}
+function adjust(x){dur=Math.min(600,Math.max(30,dur+x));show(dur);try{localStorage.setItem("dur",dur)}catch(e){}}
+function lockTime(b){$("less").disabled=$("more").disabled=b}
+function initAudio(){
+ try{if(navigator.audioSession)navigator.audioSession.type="playback";
+ audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch(e){}
+}
+function tone(freq,start,len,type){
+ if(!audio)return;
+ const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+start;
+ o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(.4,t);g.gain.setValueAtTime(.4,t+len-.05);g.gain.linearRampToValueAtTime(0,t+len);
+ o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+len);
+}
+function buzzer(){[0,.6].forEach((s,i)=>{const l=i?1.3:.45;tone(110,s,l,"sawtooth");tone(117,s,l,"square")});if(navigator.vibrate)navigator.vibrate([400,150,900])}
+function show(s){$("time").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0");$("time").className=s<=10?"low":""}
+function reset(){clearInterval(timer);clearInterval(spin);$("go").disabled=false;$("stop").hidden=true;lockTime(false);if(lock){lock.release().catch(()=>{});lock=null}}
+function tick(){
+ const s=Math.max(0,Math.ceil((end-Date.now())/1000));show(s);
+ if(!s){reset();buzzer();$("time").textContent="Stop !";$("go").textContent="Nouvelle lettre"}
+}
+$("go").onclick=()=>{
+ initAudio();
+ $("go").disabled=true;$("stop").hidden=false;lockTime(true);show(dur);
+ document.querySelectorAll(".word").forEach(w=>w.value="");
+ if(navigator.wakeLock)navigator.wakeLock.request("screen").then(l=>lock=l).catch(()=>{});
+ let n=0;
+ spin=setInterval(()=>{
+  let l;do{l=LETTERS[Math.floor(Math.random()*LETTERS.length)]}while(l===last);
+  $("tile").textContent=l;tone(600,0,.06,"sine");
+  if(++n>=12){clearInterval(spin);last=l;end=Date.now()+dur*1000;$("go").textContent="Trouve tes mots !";timer=setInterval(tick,200)}
+ },90);
+};
+$("stop").onclick=()=>{reset();show(dur);$("tile").textContent="?";$("go").textContent="Tirer une lettre"};
+$("less").onclick=()=>adjust(-30);
+$("more").onclick=()=>adjust(30);
+show(dur);
+</script>
+</body>
+</html>
